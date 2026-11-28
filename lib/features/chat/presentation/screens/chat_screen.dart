@@ -91,7 +91,7 @@ class _ChatViewState extends State<ChatScreen> {
 
     final err = chat.error;
 
-    if (err != null && !chat.lastSendConfirmed) {
+    if (err != null && !chat.lastSendConfirmed && chat.hasPendingAction) {
       setState(
         () => _uiHint = _t(
           context,
@@ -106,9 +106,9 @@ class _ChatViewState extends State<ChatScreen> {
   // NEW CHAT
   // ===============================================
 
-  void _handleNewChat(
+  Future<void> _handleNewChat(
     BuildContext context,
-  ) {
+  ) async {
     final chat = context.read<ChatController>();
 
     if (chat.isSending) {
@@ -123,13 +123,53 @@ class _ChatViewState extends State<ChatScreen> {
       return;
     }
 
-    chat.newChat();
+    if (chat.hasPendingAction) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(_t(context, de: 'In neuem Chat weiterarbeiten', en: 'Continue in a new chat')),
+          content: Text(_t(context,
+            de: 'Der Ausgang der bisherigen Anfrage ist weiterhin unklar. Sie wird nicht erneut gesendet. Du kannst ihren Status im ursprünglichen Chat prüfen.',
+            en: 'The outcome of the previous request is still unclear. It will not be sent again. You can check its status in the original chat.')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(_t(context, de: 'Abbrechen', en: 'Cancel'))),
+            TextButton(onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(_t(context, de: 'In neuem Chat weiterarbeiten', en: 'Continue in a new chat'))),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      chat.continueInNewChat();
+      _textController.clear();
+    } else {
+      chat.newChat();
+    }
 
     if (!mounted) return;
 
     setState(
       () => _uiHint = null,
     );
+  }
+
+  Future<void> _showPendingActions(BuildContext context, ChatController chat) async {
+    await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+      title: Text(_t(context, de: 'Offene Anfragen', en: 'Pending requests')),
+      content: SizedBox(width: double.maxFinite, child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: chat.pendingActions.map((entry) =>
+          ListTile(
+            title: Text('${_t(context, de: 'Anfrage', en: 'Request')}: ${entry['action']}'),
+            subtitle: Text('${_t(context, de: 'Chat', en: 'Chat')}: ${entry['session']}'),
+            onTap: () {
+              chat.selectPendingAction(entry['action']!, entry['session']!);
+              Navigator.pop(dialogContext);
+            },
+          )).toList()),
+      )),
+      actions: [TextButton(onPressed: () => Navigator.pop(dialogContext),
+        child: Text(_t(context, de: 'Schließen', en: 'Close')))],
+    ));
   }
 
   // ===============================================
@@ -248,9 +288,15 @@ class _ChatViewState extends State<ChatScreen> {
                       : chat.error == 'chat_open_failed'
                         ? _t(context, de: 'Gespräch konnte nicht geöffnet werden. Bitte erneut versuchen.', en: 'Could not open conversation. Please try again.')
                         : chat.error!)),
-                  if (chat.hasPendingAction) TextButton(
-                    onPressed: chat.isSending ? null : chat.checkPendingAction,
-                    child: Text(_t(context, de: 'Antwortstatus prüfen', en: 'Check response status'))),
+                  if (chat.pendingActions.isNotEmpty) TextButton(
+                    onPressed: chat.isSending ? null : () => _showPendingActions(context, chat),
+                    child: Text(_t(context, de: 'Offene Anfragen', en: 'Pending requests'))),
+                  if (chat.hasPendingAction) Wrap(alignment: WrapAlignment.center, children: [
+                    TextButton(onPressed: chat.isSending ? null : chat.checkPendingAction,
+                      child: Text(_t(context, de: 'Antwortstatus prüfen', en: 'Check response status'))),
+                    TextButton(onPressed: chat.isSending ? null : () => _handleNewChat(context),
+                      child: Text(_t(context, de: 'In neuem Chat weiterarbeiten', en: 'Continue in a new chat'))),
+                  ]),
                   if (_uiHint != null)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(

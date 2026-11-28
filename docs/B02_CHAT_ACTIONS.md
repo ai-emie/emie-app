@@ -38,3 +38,26 @@ Repository: `/Users/emiso/Documents/ChatGPT/Emie Flutter`. Geänderte beziehungs
 - `test/api/p1_chat_test.dart`
 - `test/product_b2/chat_feedback_test.dart`
 - `test/security/chat_account_isolation_test.dart`
+
+## KERN-02 Zustands- und Bedienvertrag
+
+Serverstatus und lokales Verlassen der Warteansicht sind unabhängig. `completed`
+und bestätigtes `failed` werden über den vorhandenen Status und gegebenenfalls die
+ursprüngliche Historie gelesen; `in_progress`, `uncertain`, 404 und Lesefehler
+bleiben ungeklärt. Es gibt keinen automatischen Neuversand. Die ausdrückliche
+Entscheidung „In neuem Chat weiterarbeiten“ öffnet eine leere lokale Sitzung ohne
+POST; sie ändert weder den Serverstatus noch Kostenreservierungen. Erst eine weitere
+bewusste Nachricht erhält neue Aktions- und Sitzungs-IDs.
+
+Der lokale, nach Account und API getrennte Secure Storage enthält nur eine Liste
+von Aktions-/Sitzungs-IDs. Bisherige einzelne Paare werden lesend übernommen und
+beim nächsten erfolgreichen Schreibvorgang in das Listenformat überführt. Jedes
+Entfernen ist an beide IDs gebunden; Schreibfehler halten den bisherigen Eintrag
+und dürfen keine Freigabe vortäuschen. Alte Aktionen sind über ihre ursprüngliche
+Unterhaltung und den Status lesend überprüfbar. Der neue Chat bleibt von ihnen
+unabhängig; B-02-Budget und KI-Sperren gelten unverändert.
+
+„Offene Anfragen“ zeigt alle lokal erhaltenen IDs auch dann an, wenn serverseitig
+noch keine Sitzung sichtbar ist. Die Auswahl öffnet die zugehörige Warteansicht;
+404 bleibt unklar. Eine verspätete erste Wiederherstellung überschreibt keine
+zwischenzeitlich gewählte Ansicht.

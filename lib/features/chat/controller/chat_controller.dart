@@ -30,20 +30,38 @@ class ChatController extends ChangeNotifier {
   final PendingActionStore _pendingStore;
   final int _generation;
   final String? _owner;
-  String? _pendingAction;
-  String? _pendingSession;
+  final List<Map<String, String>> _pendingActions = [];
   Future<void>? _pendingLoad;
-  bool get hasPendingAction => _pendingAction != null;
+  bool _userNavigated = false;
+  bool _pendingReady = false;
+  String? _selectedPendingAction;
+  List<Map<String, String>> get pendingActions => List.unmodifiable(
+    _pendingActions.map((e) => Map<String, String>.unmodifiable(e)));
+
+  bool get hasPendingAction => _pendingActions.any((entry) => entry['session'] == _chatSessionId);
   bool get _inactive => _disposed || !SessionStore.instance.isCurrent(_generation);
 
-  Future<void> _restorePending() => _pendingLoad ??= _readPending();
+  Future<void> _restorePending() async {
+    final load = _pendingLoad ??= _readPending();
+    try {
+      await load;
+    } catch (_) {
+      if (identical(_pendingLoad, load)) _pendingLoad = null;
+      rethrow;
+    }
+  }
 
   Future<void> _readPending() async {
-    if (Env.localAi || Env.offline) return;
-    final value = await _pendingStore.read(_owner);
+    if (Env.localAi || Env.offline) { _pendingReady = true; return; }
+    final entries = await _pendingStore.readAll(_owner);
     if (_inactive) return;
-    _pendingAction = value?['action'];
-    _pendingSession = value?['session'];
+    _pendingReady = true;
+    _pendingActions..clear()..addAll(entries);
+    // On initial restoration expose the old waiting conversation. Explicitly
+    // navigating away later does not alter or erase its durable identity.
+    if (!_userNavigated && entries.isNotEmpty && _messages.isEmpty && _sessions.isEmpty) {
+      _chatSessionId = entries.first['session']!;
+    }
   }
 
   Future<void> checkPendingAction() async {
@@ -52,23 +70,27 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
     try {
       await _restorePending();
-      final id = _pendingAction, session = _pendingSession;
-      if (_inactive || id == null || session == null) return;
+      final session = _chatSessionId;
+      final matches = _pendingActions.where((e) => e['session'] == session);
+      if (_inactive || matches.isEmpty) return;
+      final chosen = matches.where((e) => e['action'] == _selectedPendingAction);
+      final id = (chosen.isNotEmpty ? chosen.first : matches.first)['action']!;
       final status = await _repository.actionStatus(id);
       if (_inactive || status['session_id'] != session) return;
       final state = status['state'];
       if (state == 'completed' || state == 'failed') {
-        final messages = status['error_code'] == 'not_found' ? <ChatMessage>[] : await _repository.getMessages(session);
+        final messages = await _repository.getMessages(session);
         if (_inactive) return;
-        await _pendingStore.clear(_owner);
+        await _pendingStore.remove(_owner, id, session);
         if (_inactive) return;
-        _pendingAction = null;
-        _pendingSession = null;
-        _chatSessionId = session;
-        _messages..clear()..addAll(messages);
+        _pendingActions.removeWhere((e) => e['action'] == id && e['session'] == session);
+        if (_chatSessionId != session) return;
+        _messages..clear()..addAll(messages.map((m) => m.role == 'assistant'
+          ? ChatMessage(id: m.id, role: m.role, text: _sanitizeAssistantText(m.text), createdAt: m.createdAt)
+          : m));
         _lastSendConfirmed = state == 'completed';
         _error = state == 'completed' ? null : _actionError(status['error_code']);
-      } else {
+      } else if (_chatSessionId == session) {
         _error = _unconfirmedReply;
       }
     } catch (_) {
@@ -246,6 +268,8 @@ class ChatController extends ChangeNotifier {
     String sessionId,
   ) async {
     if (_inactive || _isSending || _isDeleting) return;
+    _userNavigated = true;
+    _selectedPendingAction = null;
     final request = ++_openRequest;
 
     _error = null;
@@ -268,17 +292,19 @@ class ChatController extends ChangeNotifier {
       if (_inactive || request != _openRequest) return;
 
       if (!Env.localAi && !Env.offline) {
+        await _restorePending();
         final actions = await _repository.sessionActions(sessionId);
         if (_inactive || request != _openRequest) return;
         final unresolved = actions.where((a) => a['state'] == 'in_progress' || a['state'] == 'uncertain');
-        if (unresolved.isNotEmpty) {
-          final action = unresolved.first['id'] as String;
+        for (final entry in unresolved) {
+          final action = entry['id'] as String;
           await _pendingStore.save(_owner, action, sessionId);
           if (_inactive || request != _openRequest) return;
-          _pendingAction = action;
-          _pendingSession = sessionId;
-          _error = _unconfirmedReply;
+          if (!_pendingActions.any((e) => e['action'] == action && e['session'] == sessionId)) {
+            _pendingActions.add({'action': action, 'session': sessionId});
+          }
         }
+        if (_pendingActions.any((e) => e['session'] == sessionId)) _error = _unconfirmedReply;
       }
       _chatSessionId = sessionId;
       _messages
@@ -327,7 +353,27 @@ class ChatController extends ChangeNotifier {
   // sobald send() mit chat_session_id aufgerufen wird.
   // ----------------------------------------------
   void newChat() {
-    if (_inactive || _isSending || _isDeleting) return;
+    if (_inactive || _isSending || _isDeleting || hasPendingAction) return;
+    if (!Env.localAi && !Env.offline && !_pendingReady) {
+      _restorePending().then((_) {
+        if (!_inactive) notifyListeners();
+      }).catchError((_) {
+        if (!_inactive) { _error = _unconfirmedReply; notifyListeners(); }
+      });
+      return;
+    }
+    _openNewChat();
+  }
+
+  /// User explicitly leaves the waiting view; the server action remains intact.
+  void continueInNewChat() {
+    if (_inactive || _isSending || _isDeleting || !hasPendingAction) return;
+    _openNewChat();
+  }
+
+  void _openNewChat() {
+    _userNavigated = true;
+    _selectedPendingAction = null;
     _openRequest++;
     _isOpeningChat = false;
     _lastSendConfirmed = false;
@@ -339,6 +385,23 @@ class ChatController extends ChangeNotifier {
     _chatSessionId =
         _generateSessionId();
 
+    notifyListeners();
+  }
+
+  /// Select a durable local identity even when the server has no session yet.
+  void selectPendingAction(String action, String session) {
+    if (_inactive || _isSending || _isDeleting ||
+        !_pendingActions.any((e) => e['action'] == action && e['session'] == session)) {
+      return;
+    }
+    _userNavigated = true;
+    _openRequest++;
+    _isOpeningChat = false;
+    _selectedPendingAction = action;
+    _chatSessionId = session;
+    _messages.clear();
+    _lastSendConfirmed = false;
+    _error = _unconfirmedReply;
     notifyListeners();
   }
 
@@ -387,12 +450,24 @@ class ChatController extends ChangeNotifier {
       return;
     }
 
+    _isSending = true;
+    try {
+      if (!Env.localAi) await _restorePending();
+    } catch (_) {
+      if (!_inactive) {
+        _error = _unconfirmedReply;
+        _isSending = false;
+        notifyListeners();
+      }
+      return;
+    }
+    if (_inactive) return;
     if (hasPendingAction) {
+      _isSending = false;
       await checkPendingAction();
       return;
     }
     _error = null;
-    _isSending = true;
     _lastSendConfirmed = false;
 
     // Safety:
@@ -423,21 +498,20 @@ class ChatController extends ChangeNotifier {
 
     notifyListeners();
 
+    String? action;
+    final sendSession = _chatSessionId;
     try {
-      if (_inactive) return;
-      if (!Env.localAi) await _restorePending();
       if (_inactive) return;
       if (hasPendingAction) {
         _messages.removeWhere((m) => m.id == typingMsg.id || m.id == userMsg.id);
         _error = _unconfirmedReply;
         return;
       }
-      final action = _generateSessionId();
+      action = _generateSessionId();
       if (!Env.localAi) {
         await _pendingStore.save(_owner, action, _chatSessionId);
         if (_inactive) return;
-        _pendingAction = action;
-        _pendingSession = _chatSessionId;
+        _pendingActions.add({'action': action, 'session': _chatSessionId});
       }
       final reply = await _repository.sendUserMessage(
         text: trimmed,
@@ -473,10 +547,9 @@ class ChatController extends ChangeNotifier {
         );
       }
 
-      if (!Env.localAi) await _pendingStore.clear(_owner);
+      if (!Env.localAi) await _pendingStore.remove(_owner, action, _chatSessionId);
       if (_inactive) return;
-      _pendingAction = null;
-      _pendingSession = null;
+      _pendingActions.removeWhere((e) => e['action'] == action && e['session'] == _chatSessionId);
       _lastSendConfirmed = true;
       // Nach dem Senden Sessions neu laden.
       // title / updated_at kommen aus der DB.
@@ -498,10 +571,9 @@ class ChatController extends ChangeNotifier {
         'AI_LIMIT', 'AI_ACTION_REQUIRED', 'AI_ACTION_CONFLICT'};
       if (!Env.localAi && terminal.contains(code)) {
         try {
-          await _pendingStore.clear(_owner);
+          if (action != null) await _pendingStore.remove(_owner, action, sendSession);
           if (_inactive) return;
-          _pendingAction = null;
-          _pendingSession = null;
+          _pendingActions.removeWhere((e) => e['action'] == action && e['session'] == sendSession);
         } catch (_) { /* Keep the pending ID if durable local cleanup fails. */ }
       }
       _error =

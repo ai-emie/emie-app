@@ -353,6 +353,70 @@ void main() {
     expect(chat.lastSendConfirmed, false);
   });
 
+  for (final lang in ['de', 'en']) {
+    testWidgets('KERN-02 explicit new chat dialog $lang never sends', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var sends = 0;
+      Map<String, dynamic>? sent;
+      _installAdapter((options) {
+        if (options.path == '/v1/chat/respond') {
+          sends++;
+          sent = Map<String, dynamic>.from(options.data as Map);
+          return _json({'code': 'AI_UNCERTAIN'}, status: 503);
+        }
+        if (options.path.startsWith('/v1/chat/actions/')) {
+          return _json({'state': 'uncertain', 'session_id': sent!['chat_session_id']});
+        }
+        if (options.path == '/v1/get-daily-welcome') return _json({'message': ''});
+        if (options.path == '/v1/home/summary') return _json({
+          'user_stats': {'total_memories': 0, 'memories_today': 0, 'total_projects': 0},
+          'recent_project': null, 'recent_memory': null, 'generated_at': '2026-11-06T00:00:00Z'});
+        if (['/v1/chat/sessions', '/v1/memory/list', '/v1/projects'].contains(options.path)) {
+          return _json({'items': [], 'total_items': 0, 'offset': 0, 'limit': 20});
+        }
+        throw StateError('Unexpected synthetic request');
+      });
+      await tester.pumpWidget(const EmieApp());
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      await tester.pumpAndSettle();
+      _login(_userA);
+      _session.setLanguage(lang);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.chat_bubble_outline_rounded));
+      await tester.pumpAndSettle();
+      final chat = tester.element(find.byType(ChatScreen)).read<ChatController>();
+      await tester.runAsync(() => chat.send('Synthetic uncertain request'));
+      await tester.pumpAndSettle();
+      final oldSession = chat.chatSessionId;
+      final label = lang == 'de' ? 'In neuem Chat weiterarbeiten' : 'Continue in a new chat';
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(lang == 'de' ? 'weiterhin unklar' : 'still unclear'), findsOneWidget);
+      expect(sends, 1);
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+      expect(sends, 1);
+      expect(chat.hasPendingAction, isFalse);
+      expect(chat.chatSessionId, isNot(oldSession));
+      expect(chat.messages, isEmpty);
+      final pendingLabel = lang == 'de' ? 'Offene Anfragen' : 'Pending requests';
+      await tester.tap(find.text(pendingLabel));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(sent!['action_id'] as String), findsOneWidget);
+      await tester.tap(find.textContaining(sent!['action_id'] as String));
+      await tester.pumpAndSettle();
+      expect(chat.chatSessionId, oldSession);
+      expect(chat.hasPendingAction, isTrue);
+      await tester.tap(find.text(lang == 'de' ? 'Antwortstatus prüfen' : 'Check response status'));
+      await tester.pumpAndSettle();
+      expect(chat.hasPendingAction, isTrue);
+      expect(sends, 1);
+    });
+  }
+
   testWidgets('real app: MainShell, Home, Chat and History share auth lifetime',
       (tester) async {
     tester.view.physicalSize = const Size(1200, 1000);
@@ -409,7 +473,9 @@ void main() {
     final old = homeContext.read<ChatController>();
     expect(identical(chatContext.read<ChatController>(), old), isTrue);
     expect(find.text('A daily welcome'), findsOneWidget);
-    await tester.runAsync(() => old.openChat('A-session'));
+    final opening = old.openChat('A-session');
+    await tester.pumpAndSettle();
+    await opening;
     await tester.tap(find.byIcon(Icons.chat_bubble_outline_rounded));
     await tester.pumpAndSettle();
     expect(find.text('A private message'), findsOneWidget);

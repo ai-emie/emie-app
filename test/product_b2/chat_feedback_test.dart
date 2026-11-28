@@ -4,6 +4,9 @@ import 'package:emie/data/chat/chat_repository.dart';
 import 'package:emie/data/chat/chat_session_models.dart';
 import 'package:emie/features/chat/controller/chat_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:emie/data/auth/auth_models.dart';
+import 'package:emie/state/session_store.dart';
 
 class FeedbackRepository extends ChatRepository {
   bool fail = false;
@@ -58,6 +61,12 @@ class FeedbackRepository extends ChatRepository {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    SessionStore.instance.clear();
+    SessionStore.instance.updateUser(const UserProfile(id: 'feedback-owner', email: 'test@example.invalid'));
+  });
   test(
       'history failures remain distinct from empty history and expose no server details',
       () async {
@@ -112,6 +121,7 @@ void main() {
     final repo = FeedbackRepository()..pending = Completer<List<ChatMessage>>();
     final chat = ChatController(repository: repo);
     addTearDown(chat.dispose);
+    await chat.loadSessions();
     final pending = chat.openChat('old');
     expect(chat.isLoadingHistory, true);
     chat.newChat();

@@ -12,13 +12,15 @@ import 'package:flutter_test/flutter_test.dart';
 class MemoryPending extends PendingActionStore {
   Map<String,String>? value;
   @override
-  Future<Map<String,String>?> read(String? owner) async => value;
+  Future<List<Map<String,String>>> readAll(String? owner) async => value == null ? [] : [value!];
   @override
   Future<void> save(String? owner,String action,String session) async {
     value={'action':action,'session':session};
   }
   @override
-  Future<void> clear(String? owner) async { value=null; }
+  Future<void> remove(String? owner, String action, String session) async {
+    if (value?['action'] == action && value?['session'] == session) value = null;
+  }
 }
 
 class ActionRepository extends ChatRepository {
