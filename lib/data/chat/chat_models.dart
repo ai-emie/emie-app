@@ -8,12 +8,15 @@ class ChatMessage {
   final String role; // 'user' | 'assistant'
   final String text;
   final DateTime createdAt;
+  /// Evidence for this response only; absent on older servers and history rows.
+  final String? memoryWriteStatus;
 
   ChatMessage({
     required this.id,
     required this.role,
     required this.text,
     required this.createdAt,
+    this.memoryWriteStatus,
   });
 
   // ----------------------------------------------
@@ -76,6 +79,8 @@ class ChatMessage {
       role: role,
       text: text,
       createdAt: createdAt,
+      memoryWriteStatus: json['memory_write_status'] is String
+          ? json['memory_write_status'] as String : null,
     );
   }
 

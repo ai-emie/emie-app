@@ -35,6 +35,78 @@ class ChatController extends ChangeNotifier {
   bool _userNavigated = false;
   bool _pendingReady = false;
   String? _selectedPendingAction;
+  String? _detailsAction;
+  String _memoryWriteStatus = 'unknown';
+  String _backgroundStatus = 'unknown';
+  String? _backgroundReason;
+  bool _checkingDetails = false;
+  int _detailsRequest = 0;
+  bool get hasActionDetails => _detailsAction != null;
+  bool get isCheckingActionDetails => _checkingDetails;
+  String get memoryWriteStatus => _memoryWriteStatus;
+  String get backgroundStatus => _backgroundStatus;
+  String? get backgroundReason => _backgroundReason;
+
+  void _clearActionDetails() {
+    ++_detailsRequest;
+    _checkingDetails = false;
+    _detailsAction = null;
+    _memoryWriteStatus = 'unknown';
+    _backgroundStatus = 'unknown';
+    _backgroundReason = null;
+  }
+
+  void _applyActionDetails(Map<String, dynamic> status) {
+    const memory = {'not_observed', 'no_confirmation', 'unconfirmed', 'rolled_back',
+      'confirmed_items', 'partially_confirmed'};
+    const background = {'unknown', 'skipped', 'started', 'no_change',
+      'memory_saved', 'failed', 'uncertain'};
+    final result = status['result'];
+    final write = result is Map ? result['memory_write_status'] : null;
+    final work = status['background_status'];
+    final state = work is Map ? work['state'] : null;
+    final reason = work is Map ? work['reason'] : null;
+    _memoryWriteStatus = write is String && memory.contains(write) ? write : 'unknown';
+    _backgroundStatus = state is String && background.contains(state) ? state : 'unknown';
+    const reasons = {'ai_disabled', 'empty_input', 'user_unavailable', 'legacy_guard',
+      'budget_or_emergency', 'memory_forbidden', 'memory_input_unsafe', 'memory_safety_unavailable',
+      'stale_memory', 'source_unavailable'};
+    _backgroundReason = _backgroundStatus == 'skipped' && reason is String && reasons.contains(reason)
+        ? reason : null;
+  }
+
+  /// Read the action only; never retry the chat or background operation.
+  Future<void> checkActionDetails() async {
+    final action = _detailsAction;
+    if (_inactive || action == null || _checkingDetails) return;
+    final session = _chatSessionId;
+    final request = ++_detailsRequest;
+    _checkingDetails = true;
+    notifyListeners();
+    try {
+      final status = await _repository.actionStatus(action);
+      if (_inactive || request != _detailsRequest || _chatSessionId != session ||
+          _detailsAction != action) {
+        return;
+      }
+      if (status['session_id'] == session && status['state'] == 'completed') {
+        _applyActionDetails(status);
+      } else {
+        _memoryWriteStatus = _backgroundStatus = 'unknown';
+        _backgroundReason = null;
+      }
+    } catch (_) {
+      if (!_inactive && request == _detailsRequest && _chatSessionId == session) {
+        _memoryWriteStatus = _backgroundStatus = 'unknown';
+        _backgroundReason = null;
+      }
+    } finally {
+      if (!_inactive && request == _detailsRequest && _chatSessionId == session) {
+        _checkingDetails = false;
+        notifyListeners();
+      }
+    }
+  }
   List<Map<String, String>> get pendingActions => List.unmodifiable(
     _pendingActions.map((e) => Map<String, String>.unmodifiable(e)));
 
@@ -89,6 +161,10 @@ class ChatController extends ChangeNotifier {
           ? ChatMessage(id: m.id, role: m.role, text: _sanitizeAssistantText(m.text), createdAt: m.createdAt)
           : m));
         _lastSendConfirmed = state == 'completed';
+        if (state == 'completed') {
+          _detailsAction = id;
+          _applyActionDetails(status);
+        }
         _error = state == 'completed' ? null : _actionError(status['error_code']);
       } else if (_chatSessionId == session) {
         _error = _unconfirmedReply;
@@ -115,6 +191,7 @@ class ChatController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _clearActionDetails();
     _messages.clear();
     _sessions.clear();
     _chatSessionId = '';
@@ -268,6 +345,7 @@ class ChatController extends ChangeNotifier {
     String sessionId,
   ) async {
     if (_inactive || _isSending || _isDeleting) return;
+    _clearActionDetails();
     _userNavigated = true;
     _selectedPendingAction = null;
     final request = ++_openRequest;
@@ -295,6 +373,8 @@ class ChatController extends ChangeNotifier {
         await _restorePending();
         final actions = await _repository.sessionActions(sessionId);
         if (_inactive || request != _openRequest) return;
+        final completed = actions.where((a) => a['state'] == 'completed' && a['id'] is String);
+        if (completed.isNotEmpty) _detailsAction = completed.first['id'] as String;
         final unresolved = actions.where((a) => a['state'] == 'in_progress' || a['state'] == 'uncertain');
         for (final entry in unresolved) {
           final action = entry['id'] as String;
@@ -372,6 +452,7 @@ class ChatController extends ChangeNotifier {
   }
 
   void _openNewChat() {
+    _clearActionDetails();
     _userNavigated = true;
     _selectedPendingAction = null;
     _openRequest++;
@@ -394,6 +475,7 @@ class ChatController extends ChangeNotifier {
         !_pendingActions.any((e) => e['action'] == action && e['session'] == session)) {
       return;
     }
+    _clearActionDetails();
     _userNavigated = true;
     _openRequest++;
     _isOpeningChat = false;
@@ -420,6 +502,7 @@ class ChatController extends ChangeNotifier {
       if (_inactive) return false;
       _sessions.removeWhere((session) => session.id == sessionId);
       if (_chatSessionId == sessionId) {
+        _clearActionDetails();
         _openRequest++;
         _isOpeningChat = false;
         _lastSendConfirmed = false;
@@ -469,6 +552,7 @@ class ChatController extends ChangeNotifier {
     }
     _error = null;
     _lastSendConfirmed = false;
+    _clearActionDetails();
 
     // Safety:
     // Falls aus irgendeinem Grund keine
@@ -551,6 +635,10 @@ class ChatController extends ChangeNotifier {
       if (_inactive) return;
       _pendingActions.removeWhere((e) => e['action'] == action && e['session'] == _chatSessionId);
       _lastSendConfirmed = true;
+      if (!Env.localAi) {
+        _detailsAction = action;
+        _applyActionDetails({'result': {'memory_write_status': reply.memoryWriteStatus}});
+      }
       // Nach dem Senden Sessions neu laden.
       // title / updated_at kommen aus der DB.
       await loadSessions();

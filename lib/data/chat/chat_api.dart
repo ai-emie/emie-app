@@ -208,6 +208,7 @@ class ChatApi {
       'role': 'assistant',
       'text': safeReply,
       'created_at': DateTime.now().toIso8601String(),
+      'memory_write_status': data['memory_write_status'],
     };
 
     return ChatMessage.fromJson(mapped);

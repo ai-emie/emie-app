@@ -417,6 +417,59 @@ void main() {
     });
   }
 
+  for (final lang in ['de', 'en']) {
+    testWidgets('KERN-04 separate memory and background status $lang', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var posts = 0, reads = 0;
+      Map<String, dynamic>? sent;
+      _installAdapter((options) {
+        if (options.path == '/v1/chat/respond') {
+          posts++;
+          sent = Map<String, dynamic>.from(options.data as Map);
+          return _json({'reply': 'Synthetic answer', 'memory_write_status': 'confirmed_items'});
+        }
+        if (options.path.startsWith('/v1/chat/actions/')) {
+          reads++;
+          return _json({'state': 'completed', 'session_id': sent!['chat_session_id'],
+            'result': {'memory_write_status': 'confirmed_items'},
+            'background_status': {'state': 'started', 'reason': null}});
+        }
+        if (options.path == '/v1/get-daily-welcome') return _json({'message': ''});
+        if (options.path == '/v1/home/summary') return _json({
+          'user_stats': {'total_memories': 0, 'memories_today': 0, 'total_projects': 0},
+          'recent_project': null, 'recent_memory': null, 'generated_at': '2026-11-06T00:00:00Z'});
+        if (['/v1/chat/sessions', '/v1/memory/list', '/v1/projects'].contains(options.path)) {
+          return _json({'items': [], 'total_items': 0, 'offset': 0, 'limit': 20});
+        }
+        throw StateError('Unexpected synthetic request');
+      });
+      await tester.pumpWidget(const EmieApp());
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      await tester.pumpAndSettle();
+      _login(_userA);
+      _session.setLanguage(lang);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.chat_bubble_outline_rounded));
+      await tester.pumpAndSettle();
+      final chat = tester.element(find.byType(ChatScreen)).read<ChatController>();
+      final sending = chat.send('Synthetic message');
+      await tester.pumpAndSettle();
+      await sending;
+      expect(find.text(lang == 'de' ? 'Nachrichten gespeichert.' : 'Messages saved.'), findsOneWidget);
+      expect(find.text(lang == 'de' ? 'Erinnerung: mindestens ein Eintrag bestätigt.' : 'Memory: at least one entry confirmed.'), findsOneWidget);
+      expect(find.text(lang == 'de' ? 'Hintergrundstatus: unbekannt.' : 'Background status: unknown.'), findsOneWidget);
+      await tester.tap(find.text(lang == 'de' ? 'Speicherstatus prüfen' : 'Check memory status'));
+      await tester.pumpAndSettle();
+      expect(find.text(lang == 'de' ? 'Erinnerung: mindestens ein Eintrag bestätigt.' : 'Memory: at least one entry confirmed.'), findsOneWidget);
+      expect(find.text(lang == 'de' ? 'Hintergrundverarbeitung: begonnen; Abschluss nicht bestätigt.' : 'Background processing: started; completion unconfirmed.'), findsOneWidget);
+      expect(posts, 1); expect(reads, 1);
+      expect(chat.lastSendConfirmed, isTrue);
+    });
+  }
+
   testWidgets('real app: MainShell, Home, Chat and History share auth lifetime',
       (tester) async {
     tester.view.physicalSize = const Size(1200, 1000);

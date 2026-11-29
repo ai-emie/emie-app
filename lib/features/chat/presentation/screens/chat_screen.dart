@@ -172,6 +172,63 @@ class _ChatViewState extends State<ChatScreen> {
     ));
   }
 
+  String _memoryStatus(BuildContext context, String status) {
+    switch (status) {
+      case 'confirmed_items':
+        return _t(context, de: 'Erinnerung: mindestens ein Eintrag bestätigt.', en: 'Memory: at least one entry confirmed.');
+      case 'partially_confirmed':
+        return _t(context, de: 'Erinnerung: teilweise bestätigt; weitere Änderungen unklar.', en: 'Memory: partly confirmed; other changes unconfirmed.');
+      case 'no_confirmation':
+      case 'not_observed':
+        return _t(context, de: 'Erinnerung: keine Änderung bestätigt.', en: 'Memory: no change confirmed.');
+      case 'unconfirmed':
+        return _t(context, de: 'Erinnerung: Ausgang nicht bestätigt.', en: 'Memory: outcome unconfirmed.');
+      case 'rolled_back':
+        return _t(context, de: 'Erinnerung: Änderung zurückgerollt.', en: 'Memory: change rolled back.');
+      default:
+        return _t(context, de: 'Erinnerungsstatus: unbekannt.', en: 'Memory status: unknown.');
+    }
+  }
+
+  String _backgroundStatus(BuildContext context, String status, String? reason) {
+    switch (status) {
+      case 'skipped':
+        switch (reason) {
+          case 'ai_disabled':
+            return _t(context, de: 'Hintergrundverarbeitung: KI ist ausgeschaltet.', en: 'Background processing: AI is disabled.');
+          case 'memory_forbidden':
+            return _t(context, de: 'Hintergrundverarbeitung: auf deinen Wunsch nicht gespeichert.', en: 'Background processing: not saved at your request.');
+          case 'memory_input_unsafe':
+          case 'memory_safety_unavailable':
+          case 'legacy_guard':
+            return _t(context, de: 'Hintergrundverarbeitung: aus Sicherheitsgründen übersprungen.', en: 'Background processing: skipped for safety.');
+          case 'stale_memory':
+            return _t(context, de: 'Hintergrundverarbeitung: Erinnerung wurde inzwischen geändert.', en: 'Background processing: memory changed in the meantime.');
+          case 'source_unavailable':
+            return _t(context, de: 'Hintergrundverarbeitung: Quelle nicht mehr verfügbar.', en: 'Background processing: source no longer available.');
+          case 'budget_or_emergency':
+            return _t(context, de: 'Hintergrundverarbeitung: durch eine Grenze oder Sperre übersprungen.', en: 'Background processing: skipped due to a limit or safety stop.');
+          case 'user_unavailable':
+            return _t(context, de: 'Hintergrundverarbeitung: Konto nicht verfügbar.', en: 'Background processing: account unavailable.');
+          case 'empty_input':
+            return _t(context, de: 'Hintergrundverarbeitung: keine Eingabe.', en: 'Background processing: no input.');
+        }
+        return _t(context, de: 'Hintergrundverarbeitung: übersprungen.', en: 'Background processing: skipped.');
+      case 'started':
+        return _t(context, de: 'Hintergrundverarbeitung: begonnen; Abschluss nicht bestätigt.', en: 'Background processing: started; completion unconfirmed.');
+      case 'no_change':
+        return _t(context, de: 'Hintergrundverarbeitung: abgeschlossen, keine Änderung.', en: 'Background processing: completed, no change.');
+      case 'memory_saved':
+        return _t(context, de: 'Hintergrundverarbeitung: Erinnerungsänderung bestätigt.', en: 'Background processing: memory change confirmed.');
+      case 'failed':
+        return _t(context, de: 'Hintergrundverarbeitung: fehlgeschlagen.', en: 'Background processing: failed.');
+      case 'uncertain':
+        return _t(context, de: 'Hintergrundverarbeitung: Ausgang unklar.', en: 'Background processing: outcome uncertain.');
+      default:
+        return _t(context, de: 'Hintergrundstatus: unbekannt.', en: 'Background status: unknown.');
+    }
+  }
+
   // ===============================================
   // AUTO SCROLL
   // ===============================================
@@ -282,6 +339,16 @@ class _ChatViewState extends State<ChatScreen> {
                   if (chat.isLoadingHistory || chat.isDeleting) const LinearProgressIndicator(),
                   if (chat.lastSendConfirmed) Padding(padding: const EdgeInsets.symmetric(horizontal: 22),
                     child: Text(_t(context, de: 'Nachrichten gespeichert.', en: 'Messages saved.'))),
+                  if (chat.hasActionDetails) Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 22),
+                    child: Column(children: [
+                      Text(_memoryStatus(context, chat.memoryWriteStatus)),
+                      Text(_backgroundStatus(context, chat.backgroundStatus, chat.backgroundReason)),
+                      TextButton(
+                        onPressed: chat.isCheckingActionDetails ? null : chat.checkActionDetails,
+                        child: Text(_t(context, de: 'Speicherstatus prüfen', en: 'Check memory status'))),
+                    ]),
+                  ),
                   if (chat.error != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 22),
                     child: Text(chat.error == 'history_load_failed'
                       ? _t(context, de: 'Historie nicht aktuell. Bitte neu laden.', en: 'History is not up to date. Please reload.')
