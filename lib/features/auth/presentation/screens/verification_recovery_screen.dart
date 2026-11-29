@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../state/session_store.dart';
+import '../../../../core/config/env.dart';
+import '../../../../data/capabilities/capabilities.dart';
 import '../../controller/auth_controller.dart';
 
 class VerificationRecoveryScreen extends StatefulWidget {
@@ -21,6 +23,25 @@ class _VerificationRecoveryScreenState
   final _form = GlobalKey<FormState>();
   bool _requested = false;
   String? _error;
+  CapabilitySnapshot? _capabilities;
+  bool _checkingCapabilities = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Env.publicRequested) _refreshCapabilities();
+  }
+
+  Future<void> _refreshCapabilities() async {
+    if (_checkingCapabilities) return;
+    setState(() { _checkingCapabilities = true; _capabilities = null; });
+    final value = await CapabilityService().refresh();
+    if (!mounted) return;
+    setState(() { _checkingCapabilities = false; _capabilities = value; });
+  }
+
+  bool get _canRecover => !Env.publicRequested || (_capabilities?.allows('verification_resend') ?? false);
+
 
   @override
   void dispose() {
@@ -29,7 +50,7 @@ class _VerificationRecoveryScreenState
   }
 
   Future<void> _submit(AuthController auth) async {
-    if (auth.isLoading) return;
+    if (auth.isLoading || !_canRecover) return;
     auth.clearError();
     setState(() {
       _requested = false;
@@ -83,6 +104,13 @@ class _VerificationRecoveryScreenState
                         ? null
                         : 'Bitte eine gültige E-Mail-Adresse eingeben.',
                   ),
+                  if (Env.publicRequested && !_canRecover) ...[
+                    Text(SessionStore.instance.language == 'de'
+                        ? 'E-Mail-Wiederherstellung ist nicht bestätigt verfügbar.'
+                        : 'Email recovery is not confirmed available.'),
+                    TextButton(onPressed: _checkingCapabilities ? null : _refreshCapabilities,
+                        child: Text(SessionStore.instance.language == 'de' ? 'Verfügbarkeit prüfen' : 'Check availability')),
+                  ],
                   if (_error != null) ...[
                     const SizedBox(height: 12),
                     Text(_error!,
@@ -100,7 +128,7 @@ class _VerificationRecoveryScreenState
                   const SizedBox(height: 20),
                   FilledButton(
                     key: const ValueKey('verification-submit'),
-                    onPressed: auth.isLoading ? null : () => _submit(auth),
+                    onPressed: auth.isLoading || !_canRecover ? null : () => _submit(auth),
                     child: auth.isLoading
                         ? const SizedBox(
                             width: 20,

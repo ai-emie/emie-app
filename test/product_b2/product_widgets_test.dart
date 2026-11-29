@@ -445,6 +445,37 @@ void main() {
     empty.close();
   });
 
+  testWidgets('home reloads new account and rejects late previous account response', (tester) async {
+    final pending = Completer<dynamic>();
+    var reads = 0;
+    final dio = localDio((request) async {
+      reads++;
+      if (reads == 1) return response(await pending.future);
+      return response({
+        ...f['home'],
+        'recent_project': null, 'recent_memory': null,
+        'user_stats': {'total_projects': 7, 'total_memories': 0, 'memories_today': 0},
+        'generated_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    });
+    addTearDown(dio.close);
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: SessionStore.instance,
+        child: MaterialApp(home: Scaffold(body: HomeOverview(api: HomeApi(dio: dio))))));
+    for (var frame = 0; frame < 20 && reads == 0; frame++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(reads, 1);
+    login('b2-b');
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(find.text('7 Projekte · 0 Erinnerungen'), findsOneWidget);
+    pending.complete(f['home']);
+    await tester.pumpAndSettle();
+    expect(find.text('7 Projekte · 0 Erinnerungen'), findsOneWidget);
+    expect(find.text('Updated'), findsNothing);
+  });
+
   testWidgets('late A home response is ignored after direct account switch',
       (tester) async {
     final pending = Completer<dynamic>();

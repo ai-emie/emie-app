@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../api/client.dart';
+import '../../core/config/env.dart';
 import 'chat_models.dart';
 import 'chat_session_models.dart';
 
@@ -162,7 +163,7 @@ class ChatApi {
     required String chatSessionId,
     String? actionId,
     String provider = 'openai',
-    int maxTokens = 400,
+    int maxTokens = 0,
     double temperature = 0.3,
   }) async {
     final trimmed = text.trim();
@@ -188,7 +189,7 @@ class ChatApi {
         'action_id': actionId ?? const Uuid().v4(),
         'message': trimmed,
         'provider': provider,
-        'max_tokens': maxTokens,
+        'max_tokens': maxTokens > 0 ? maxTokens : (Env.localAi ? 400 : null),
         'temperature': temperature,
         'chat_session_id': chatSessionId,
       },

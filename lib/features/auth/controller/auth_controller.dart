@@ -19,6 +19,7 @@ import '../../../data/auth/apple_confirmation_models.dart';
 import '../../../data/auth/apple_code_binding_native.dart';
 import '../../../state/session_store.dart';
 import '../../../core/config/env.dart';
+import '../../../data/capabilities/capabilities.dart';
 
 class AuthController extends ChangeNotifier {
   AuthController(
@@ -579,6 +580,17 @@ class AuthController extends ChangeNotifier {
     final action = _beginAction(login: true);
     _setActionError(action, null);
 
+    if (Env.publicRequested) {
+      final capability = await CapabilityService().refresh();
+      if (!_owns(action) || capability?.allows('apple_login') != true) {
+        _setActionError(action, _session.language == 'de'
+            ? 'Apple-Anmeldung ist nicht bestätigt verfügbar.'
+            : 'Apple sign-in is not confirmed available.');
+        _finishAction(action);
+        return false;
+      }
+    }
+
     if (!Platform.isIOS && !Platform.isMacOS) {
       _setActionError(
         action,
@@ -677,6 +689,15 @@ class AuthController extends ChangeNotifier {
     _setActionError(action, null);
 
     try {
+      if (Env.publicRequested) {
+        final capability = await CapabilityService().refresh();
+        if (!_owns(action) || capability?.allows('google_login') != true) {
+          _setActionError(action, _session.language == 'de'
+              ? 'Google-Anmeldung ist nicht bestätigt verfügbar.'
+              : 'Google sign-in is not confirmed available.');
+          return false;
+        }
+      }
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
         bool available = false;
         try {

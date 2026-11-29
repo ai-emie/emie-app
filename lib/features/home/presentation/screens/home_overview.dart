@@ -22,7 +22,7 @@ class _HomeOverviewState extends State<HomeOverview> {
   final session = SessionStore.instance;
   late int generation = session.generation;
   HomeSummaryModel? summary;
-  bool loading = false, failed = false;
+  bool loading = false, failed = false, _awaitingIdentity = false;
   int request = 0;
   Timer? timer;
   @override
@@ -36,19 +36,29 @@ class _HomeOverviewState extends State<HomeOverview> {
   }
 
   void identityChanged() {
-    if (generation == session.generation) return;
-    generation = session.generation;
-    request++;
-    setState(() {
-      summary = null;
-      loading = failed = false;
-    });
+    if (generation != session.generation) {
+      generation = session.generation;
+      request++;
+      _awaitingIdentity = true;
+      setState(() {
+        summary = null;
+        loading = failed = false;
+      });
+    }
+    // Login may populate the new user after beginSession advanced generation.
+    if (_awaitingIdentity && session.user != null && widget.isActive) {
+      _awaitingIdentity = false;
+      load();
+    }
   }
 
   @override
   void didUpdateWidget(covariant HomeOverview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isActive && !oldWidget.isActive) load();
+    if (widget.isActive && !oldWidget.isActive) {
+      _awaitingIdentity = false;
+      load();
+    }
   }
 
   @override

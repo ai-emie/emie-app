@@ -8,6 +8,8 @@ import 'package:provider/provider.dart';
 
 import '../../controller/auth_controller.dart';
 import '../../../../state/session_store.dart';
+import '../../../../core/config/env.dart';
+import '../../../../data/capabilities/capabilities.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -21,6 +23,25 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _formKey = GlobalKey<FormState>();
 
   String? _hint;
+  CapabilitySnapshot? _capabilities;
+  bool _checkingCapabilities = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Env.publicRequested) _refreshCapabilities();
+  }
+
+  Future<void> _refreshCapabilities() async {
+    if (_checkingCapabilities) return;
+    setState(() { _checkingCapabilities = true; _capabilities = null; });
+    final value = await CapabilityService().refresh();
+    if (!mounted) return;
+    setState(() { _checkingCapabilities = false; _capabilities = value; });
+  }
+
+  bool get _canRecover => !Env.publicRequested || (_capabilities?.allows('mail_recovery') ?? false);
+
 
   // Match Auth UI tokens
   static const _bg = Color(0xFF050307);
@@ -35,7 +56,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   Future<void> _submit(AuthController auth) async {
-    if (auth.isLoading) return;
+    if (auth.isLoading || !_canRecover) return;
     FocusScope.of(context).unfocus();
     auth.clearError();
     setState(() => _hint = null);
@@ -52,7 +73,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     if (ok) {
       setState(() {
         _hint =
-            'Wenn ein Account existiert, wurde eine E-Mail zum Zurücksetzen angefordert. Öffne den neuesten Link.';
+            'Falls ein Konto existiert und die Zustellung möglich ist, kann eine E-Mail angefordert werden.';
       });
     }
   }
@@ -112,11 +133,18 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                           ),
                         ),
                       ),
+                  if (Env.publicRequested && !_canRecover) ...[
+                    Text(SessionStore.instance.language == 'de'
+                        ? 'E-Mail-Wiederherstellung ist nicht bestätigt verfügbar.'
+                        : 'Email recovery is not confirmed available.'),
+                    TextButton(onPressed: _checkingCapabilities ? null : _refreshCapabilities,
+                        child: Text(SessionStore.instance.language == 'de' ? 'Verfügbarkeit prüfen' : 'Check availability')),
+                  ],
                       const SizedBox(height: 6),
                       const Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'Gib deine E-Mail ein. Wir senden dir einen Link zum Zurücksetzen.',
+                          'Gib deine E-Mail ein. Falls die Zustellung möglich ist, kannst du einen Link anfordern.',
                           style: TextStyle(
                             color: Colors.white60,
                             fontSize: 12.8,
@@ -212,7 +240,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                         width: double.infinity,
                         child: ElevatedButton(
                           onPressed:
-                              auth.isLoading ? null : () => _submit(auth),
+                              auth.isLoading || !_canRecover ? null : () => _submit(auth),
                           style: ElevatedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 14),
                             shape: RoundedRectangleBorder(

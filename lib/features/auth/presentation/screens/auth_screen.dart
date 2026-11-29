@@ -11,6 +11,8 @@ import 'verification_recovery_screen.dart';
 
 import '../../controller/auth_controller.dart';
 import '../../../../core/config/env.dart';
+import '../../../../data/capabilities/capabilities.dart';
+import '../../../../state/session_store.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -29,6 +31,26 @@ class _AuthScreenState extends State<AuthScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _passwordConfirmController = TextEditingController();
+
+  CapabilitySnapshot? _capabilities;
+  bool _checkingCapabilities = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Env.publicRequested) _refreshCapabilities();
+  }
+
+  Future<void> _refreshCapabilities() async {
+    if (_checkingCapabilities) return;
+    setState(() { _checkingCapabilities = true; _capabilities = null; });
+    final snapshot = await CapabilityService().refresh();
+    if (!mounted) return;
+    setState(() { _capabilities = snapshot; _checkingCapabilities = false; });
+  }
+
+  bool _allows(String feature) => !Env.publicRequested || (_capabilities?.allows(feature) ?? false);
+  String _localized(String de, String en) => SessionStore.instance.language == 'de' ? de : en;
 
   bool _isLoginMode = true;
   bool _passwordVisible = false;
@@ -79,6 +101,12 @@ class _AuthScreenState extends State<AuthScreen> {
       // Die Root-Navigation in app.dart reagiert darauf und
       // wechselt automatisch vom AuthScreen zum MainShell.
       await auth.loginWithEmail(email, password);
+      return;
+    }
+
+    if (!_allows('registration')) {
+      setState(() => _uiHint = _localized('Registrierung oder E-Mail ist derzeit nicht bestätigt verfügbar.',
+          'Registration or email is not currently confirmed available.'));
       return;
     }
 
@@ -468,11 +496,19 @@ class _AuthScreenState extends State<AuthScreen> {
 
               const SizedBox(height: 16),
 
+              if (Env.publicRequested && !_allows('registration') && !_isLoginMode)
+                Text(_localized('Registrierung und E-Mail sind derzeit nicht bestätigt verfügbar.',
+                    'Registration and email are not currently confirmed available.'),
+                    style: const TextStyle(color: Colors.white70)),
+              if (Env.publicRequested)
+                TextButton(onPressed: _checkingCapabilities ? null : _refreshCapabilities,
+                    child: Text(_localized('Verfügbarkeit prüfen', 'Check availability'))),
+
               // Primary Button
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: auth.isLoading
+                  onPressed: auth.isLoading || (!_isLoginMode && !_allows('registration'))
                       ? null
                       : () => _submit(auth),
                   style: ElevatedButton.styleFrom(
@@ -641,6 +677,11 @@ class _AuthScreenState extends State<AuthScreen> {
   //  SOCIAL SECTION (Apple / Google)
   // ===============================================
   Widget _buildSocialSection(AuthController auth) {
+    if (Env.publicRequested && !_allows('apple_login') && !_allows('google_login')) {
+      return Text(_localized('Apple- und Google-Anmeldung sind nicht bestätigt verfügbar.',
+          'Apple and Google sign-in are not confirmed available.'),
+          textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70));
+    }
     if (Env.localDebug) {
       return const Text('Lokaler Testmodus: Apple- und Google-Anmeldung nicht verfügbar.',
           textAlign: TextAlign.center, style: TextStyle(color: Colors.white70));
@@ -677,7 +718,7 @@ class _AuthScreenState extends State<AuthScreen> {
           children: [
             Expanded(
               child: OutlinedButton(
-                onPressed: auth.isLoading
+                onPressed: auth.isLoading || !_allows('apple_login')
                     ? null
                     : () async {
                         // Keine Navigation hier.
@@ -724,7 +765,7 @@ class _AuthScreenState extends State<AuthScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: OutlinedButton(
-                onPressed: auth.isLoading
+                onPressed: auth.isLoading || !_allows('google_login')
                     ? null
                     : () async {
                         // Keine Navigation hier.

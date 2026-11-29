@@ -176,11 +176,36 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  String _actionError(dynamic code) => ApiError.fromDio(DioException(
-    requestOptions: RequestOptions(),
-    response: Response(requestOptions: RequestOptions(), statusCode: 503,
-      data: {'detail': {'code': 'AI_${code.toString().toUpperCase()}'}}),
-  )).message;
+  String _actionError(dynamic code) {
+    final normalized = code.toString().toUpperCase().replaceFirst(RegExp(r'^AI_'), '');
+    final de = SessionStore.instance.language == 'de';
+    switch (normalized) {
+      case 'PRICING':
+        return de ? 'Für diese Anfrage ist keine sichere Kostenbewertung freigegeben.' : 'Pricing for this request is not confirmed.';
+      case 'AI_DISABLED':
+        return de ? 'KI-Antworten sind derzeit ausgeschaltet.' : 'AI responses are currently disabled.';
+      case 'BUDGET':
+        return de ? 'Das KI-Kostenlimit ist erreicht oder nicht freigegeben.' : 'The AI budget is reached or unavailable.';
+      case 'PROVIDER':
+        return de ? 'Der KI-Anbieter konnte keine bestätigte Antwort liefern.' : 'The AI provider did not return a confirmed response.';
+      case 'UNCERTAIN':
+      case 'IN_PROGRESS':
+      case 'STORAGE':
+        return de ? 'Ausgang nicht bestätigt. Status oder Verlauf prüfen; nicht erneut senden.' : 'Outcome unconfirmed. Check status or history; do not resend.';
+      case 'LIMIT':
+        return de ? 'Die Antwort wurde wegen einer Begrenzung nicht vollständig bestätigt.' : 'The response was not confirmed complete because of a limit.';
+      case 'REFUSAL':
+        return de ? 'Der Anbieter hat diese Anfrage abgelehnt.' : 'The provider declined this request.';
+      case 'INVALID_RESPONSE':
+        return de ? 'Der Anbieter lieferte keine gültige vollständige Antwort.' : 'The provider did not return a valid complete response.';
+      default:
+        return ApiError.fromDio(DioException(
+          requestOptions: RequestOptions(),
+          response: Response(requestOptions: RequestOptions(), statusCode: 503,
+            data: {'detail': {'code': 'AI_$normalized'}}),
+        )).message;
+    }
+  }
   String get _unconfirmedReply => SessionStore.instance.language == 'de'
       ? 'Antwort nicht bestätigt. Bitte prüfe die Historie, bevor du erneut sendest.'
       : 'Response unconfirmed. Please check history before sending again.';
@@ -656,7 +681,7 @@ class ChatController extends ChangeNotifier {
       final detail = body is Map ? body['detail'] : null;
       final code = detail is Map ? detail['code'] : (body is Map ? body['code'] : null);
       const terminal = {'AI_BUDGET', 'AI_AI_DISABLED', 'AI_PRICING', 'AI_PROVIDER',
-        'AI_LIMIT', 'AI_ACTION_REQUIRED', 'AI_ACTION_CONFLICT'};
+        'AI_LIMIT', 'AI_REFUSAL', 'AI_INVALID_RESPONSE', 'AI_ACTION_REQUIRED', 'AI_ACTION_CONFLICT'};
       if (!Env.localAi && terminal.contains(code)) {
         try {
           if (action != null) await _pendingStore.remove(_owner, action, sendSession);
@@ -664,10 +689,12 @@ class ChatController extends ChangeNotifier {
           _pendingActions.removeWhere((e) => e['action'] == action && e['session'] == sendSession);
         } catch (_) { /* Keep the pending ID if durable local cleanup fails. */ }
       }
-      _error =
-          apiError.message;
+      _error = code is String && code.startsWith('AI_')
+          ? _actionError(code) : apiError.message;
       if ((apiError.type == ApiErrorType.network || apiError.type == ApiErrorType.timeout)) {
-        _error = 'Verbindung unterbrochen oder Zeitüberschreitung. Ausgang unklar; nicht erneut senden. Historie und lokalen Status prüfen.';
+        _error = SessionStore.instance.language == 'de'
+            ? 'Verbindung unterbrochen oder Zeitüberschreitung. Ausgang unklar; nicht erneut senden. Historie und lokalen Status prüfen.'
+            : 'Connection interrupted or timed out. Outcome unknown; do not resend. Check history and status.';
       }
 
       _messages.removeWhere((message) => message.id == typingMsg.id);

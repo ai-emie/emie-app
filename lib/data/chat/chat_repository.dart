@@ -29,7 +29,7 @@ class ChatRepository {
     required String chatSessionId,
     String? actionId,
     String provider = 'openai',
-    int maxTokens = 400,
+    int maxTokens = 0,
     double temperature = 0.3,
   }) {
     return _api.sendMessage(

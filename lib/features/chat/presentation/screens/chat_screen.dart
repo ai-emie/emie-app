@@ -13,6 +13,7 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/config/env.dart';
 import '../../../../core/localization/b2_text.dart';
 import '../../../../data/chat/chat_models.dart';
+import '../../../../data/capabilities/capabilities.dart';
 import '../../../../data/chat/chat_session_models.dart';
 import '../../../../shared/widgets/emie_app_bar.dart';
 import '../../controller/chat_controller.dart';
@@ -37,6 +38,28 @@ class _ChatViewState extends State<ChatScreen> {
   int _lastMessageCount = 0;
   String? _uiHint;
   bool _p3Ready = false;
+  CapabilitySnapshot? _capabilities;
+  bool _checkingCapabilities = false;
+
+  Future<void> _refreshCapabilities() async {
+    if (_checkingCapabilities || !Env.publicRequested) return;
+    setState(() => _checkingCapabilities = true);
+    final value = await CapabilityService().refresh();
+    if (!mounted) return;
+    setState(() { _capabilities = value; _checkingCapabilities = false; });
+  }
+
+  bool get _canGenerate => !Env.publicRequested || (_capabilities?.allows('ai_generation') == true);
+  String _availabilityMessage(BuildContext context) {
+    final reason = _capabilities?.reason('ai_generation');
+    if (reason == 'ai_disabled') {
+      return _t(context, de: 'KI-Antworten sind derzeit ausgeschaltet.', en: 'AI responses are currently disabled.');
+    }
+    if (reason == 'pricing_unavailable') {
+      return _t(context, de: 'Für KI-Antworten liegt keine aktuelle Preisfreigabe vor.', en: 'Current AI pricing is not confirmed.');
+    }
+    return _t(context, de: 'KI-Freigabe oder Preisstatus nicht bestätigt.', en: 'AI availability or pricing is unconfirmed.');
+  }
 
   @override
   void initState() {
@@ -46,7 +69,8 @@ class _ChatViewState extends State<ChatScreen> {
       if (!mounted) return;
 
       final chat = context.read<ChatController>();
-
+      // Availability is an independent hint; a stalled GET must not delay history.
+      if (Env.publicRequested) _refreshCapabilities();
       if (chat.sessions.isEmpty) {
         await chat.loadSessions();
       }
@@ -71,6 +95,11 @@ class _ChatViewState extends State<ChatScreen> {
     final chat = context.read<ChatController>();
 
     final text = _textController.text.trim();
+
+    if (Env.publicRequested && !_canGenerate) {
+      setState(() => _uiHint = _availabilityMessage(context));
+      return;
+    }
 
     if (Env.offline || (Env.p3 && !_p3Ready) || text.isEmpty || chat.isSending || chat.isLoadingHistory || chat.isDeleting) {
       return;
@@ -384,8 +413,17 @@ class _ChatViewState extends State<ChatScreen> {
                         ),
                       ),
                     ),
+                  if (Env.publicRequested && _canGenerate && _capabilities?.pricingCode == 'partial')
+                    Padding(padding: const EdgeInsets.symmetric(horizontal: 22),
+                      child: Text(_t(context, de: 'Für manche Modelle fehlt eine aktuelle Preisprüfung; einzelne Anfragen können gesperrt sein.', en: 'Pricing is unconfirmed for some models; individual requests may be blocked.'))),
+                  if (Env.publicRequested && !_canGenerate)
+                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Flexible(child: Text(_availabilityMessage(context))),
+                      TextButton(onPressed: _checkingCapabilities ? null : _refreshCapabilities,
+                        child: Text(_t(context, de: 'Status prüfen', en: 'Check status'))),
+                    ]),
                   ChatInputBar(
-                    enabled: !chat.hasPendingAction && !Env.offline && (!Env.p3 || _p3Ready) && !chat.isSending && !chat.isLoadingHistory && !chat.isDeleting,
+                    enabled: _canGenerate && !chat.hasPendingAction && !Env.offline && (!Env.p3 || _p3Ready) && !chat.isSending && !chat.isLoadingHistory && !chat.isDeleting,
                     controller: _textController,
                     onSend: () => _send(context),
                     onSnack: (_) {},
