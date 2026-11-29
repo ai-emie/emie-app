@@ -37,6 +37,7 @@ class _ChatViewState extends State<ChatScreen> {
 
   int _lastMessageCount = 0;
   String? _uiHint;
+  bool _uiHintIsAvailability = false;
   bool _p3Ready = false;
   CapabilitySnapshot? _capabilities;
   bool _checkingCapabilities = false;
@@ -46,7 +47,16 @@ class _ChatViewState extends State<ChatScreen> {
     setState(() => _checkingCapabilities = true);
     final value = await CapabilityService().refresh();
     if (!mounted) return;
-    setState(() { _capabilities = value; _checkingCapabilities = false; });
+    setState(() {
+      _capabilities = value;
+      _checkingCapabilities = false;
+      // The status row below reflects the new result, including failures. A
+      // previous send-time availability message no longer describes it.
+      if (_uiHintIsAvailability) {
+        _uiHint = null;
+        _uiHintIsAvailability = false;
+      }
+    });
   }
 
   bool get _canGenerate => !Env.publicRequested || (_capabilities?.allows('ai_generation') == true);
@@ -97,7 +107,10 @@ class _ChatViewState extends State<ChatScreen> {
     final text = _textController.text.trim();
 
     if (Env.publicRequested && !_canGenerate) {
-      setState(() => _uiHint = _availabilityMessage(context));
+      setState(() {
+        _uiHint = _availabilityMessage(context);
+        _uiHintIsAvailability = true;
+      });
       return;
     }
 
@@ -109,7 +122,7 @@ class _ChatViewState extends State<ChatScreen> {
     FocusScope.of(context).unfocus();
 
     setState(
-      () => _uiHint = null,
+      () { _uiHint = null; _uiHintIsAvailability = false; },
     );
 
     _textController.clear();
@@ -122,11 +135,11 @@ class _ChatViewState extends State<ChatScreen> {
 
     if (err != null && !chat.lastSendConfirmed && chat.hasPendingAction) {
       setState(
-        () => _uiHint = _t(
+        () { _uiHintIsAvailability = false; _uiHint = _t(
           context,
           de: 'Ausgang nicht bestätigt. Bitte erst die Historie prüfen, bevor du erneut sendest.',
           en: 'Outcome unconfirmed. Check history before sending again.',
-        ),
+        ); },
       );
     }
   }
@@ -142,11 +155,11 @@ class _ChatViewState extends State<ChatScreen> {
 
     if (chat.isSending) {
       setState(
-        () => _uiHint = _t(
+        () { _uiHintIsAvailability = false; _uiHint = _t(
           context,
           de: 'Bitte kurz warten…',
           en: 'Please wait…',
-        ),
+        ); },
       );
 
       return;
@@ -178,7 +191,7 @@ class _ChatViewState extends State<ChatScreen> {
     if (!mounted) return;
 
     setState(
-      () => _uiHint = null,
+      () { _uiHint = null; _uiHintIsAvailability = false; },
     );
   }
 

@@ -53,8 +53,12 @@ def main():
         raise SystemExit('Existing SDK/tool cache required; no installation is performed')
     parser = argparse.ArgumentParser()
     parser.add_argument('--public', action='store_true', help='Run focused public-target capability widgets')
+    parser.add_argument('--refresh-only', action='store_true', help='Run only the public chat refresh regression')
     args = parser.parse_args()
-    cases = ['test/api/kern06_capabilities_test.dart', 'test/api/kern06_public_widgets_test.dart'] if args.public else CASES
+    if args.refresh_only and not args.public:
+        raise SystemExit('--refresh-only requires --public')
+    cases = (['test/api/kern06_public_widgets_test.dart'] if args.refresh_only else
+             ['test/api/kern06_capabilities_test.dart', 'test/api/kern06_public_widgets_test.dart'] if args.public else CASES)
     if any(not (ROOT / case).is_file() for case in cases):
         raise SystemExit('A requested test file is missing')
     root = Path(tempfile.mkdtemp(prefix='emie-kern05-flutter-', dir='/private/tmp'))
@@ -138,7 +142,8 @@ print('widget-sandbox-self-test: exit=0',flush=True)
                '--no-version-check', '--suppress-analytics', 'test', '--no-pub',
                '--concurrency=1', '--reporter', 'expanded',
                *(['--dart-define=EMIE_PUBLIC=true', '--dart-define=EMIE_API_ORIGIN=https://example.test',
-                  '--dart-define=EMIE_RECOVERY_ORIGIN=https://example.test'] if args.public else []), *cases]
+                  '--dart-define=EMIE_RECOVERY_ORIGIN=https://example.test'] if args.public else []),
+               *(['--plain-name', 'expired availability preserves draft and refresh controls exactly one send'] if args.refresh_only else []), *cases]
         result = run_owned(sandbox + cmd, env=env, cwd=ROOT, timeout=240)
         print(f'widget-tests: exit={result}', flush=True)
         if result:

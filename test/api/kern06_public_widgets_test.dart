@@ -24,6 +24,7 @@ import 'package:provider/provider.dart';
 class PublicFixtureAdapter implements HttpClientAdapter {
   final requests = <RequestOptions>[];
   String variant = 'off';
+  int maxAgeSeconds = 60;
   Completer<void>? gate;
   @override
   Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? body,
@@ -42,7 +43,7 @@ class PublicFixtureAdapter implements HttpClientAdapter {
         : {'available': false, 'code': 'pricing_unavailable',
            'models': {'gpt-5.6-terra': false, 'gpt-5.6-luna': false, 'gpt-5.6-sol': false}};
     final fixture = {
-      'version': 1, 'max_age_seconds': 60,
+      'version': 1, 'max_age_seconds': maxAgeSeconds,
       'features': {
         'email_login': {'available': true, 'reason': null},
         'registration': mailOff, 'mail_recovery': mailOff,
@@ -189,6 +190,62 @@ void main() {
     expect(repo.posts, 0);
     adapter.gate!.complete();
     await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('expired availability preserves draft and refresh controls exactly one send', (tester) async {
+    expect(Env.publicRequested, isTrue);
+    FlutterSecureStorage.setMockInitialValues({});
+    SessionStore.instance.beginSession();
+    SessionStore.instance.updateUser(const UserProfile(id: 'fixture', email: 'fixture@example.invalid'));
+    await SessionStore.instance.setLanguage('en');
+    final adapter = PublicFixtureAdapter()..variant = 'partial'..maxAgeSeconds = 1;
+    final dio = ApiClient().dio;
+    final previous = dio.httpClientAdapter;
+    dio.httpClientAdapter = adapter;
+    addTearDown(() { dio.httpClientAdapter = previous; });
+    final repo = RejectPriceRepo();
+    final chat = ChatController(repository: repo);
+    addTearDown(chat.dispose);
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ChangeNotifierProvider.value(value: chat, child: const MaterialApp(
+      locale: Locale('en'), localizationsDelegates: [AppLocalizations.delegate],
+      supportedLocales: AppLocalizations.supportedLocales, home: ChatScreen())));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'synthetic retained draft');
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pumpAndSettle();
+    expect(repo.posts, 0);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'synthetic retained draft');
+    expect(tester.widget<ChatInputBar>(find.byType(ChatInputBar)).enabled, isFalse);
+    expect(find.text('AI availability or pricing is unconfirmed.'), findsWidgets);
+    final beforeRefresh = adapter.requests.length;
+    adapter.variant = 'off';
+    await tester.tap(find.text('Check status'));
+    await tester.pumpAndSettle();
+    expect(adapter.requests.length, beforeRefresh + 1);
+    expect(repo.posts, 0);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'synthetic retained draft');
+    expect(tester.widget<ChatInputBar>(find.byType(ChatInputBar)).enabled, isFalse);
+    expect(find.text('AI availability or pricing is unconfirmed.'), findsNothing);
+    expect(find.text('AI responses are currently disabled.'), findsOneWidget);
+    adapter.variant = 'partial';
+    adapter.maxAgeSeconds = 60;
+    await tester.tap(find.text('Check status'));
+    await tester.pumpAndSettle();
+    expect(adapter.requests.length, beforeRefresh + 2);
+    expect(adapter.requests.every((r) => r.method == 'GET'), isTrue);
+    expect(repo.posts, 0);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'synthetic retained draft');
+    expect(tester.widget<ChatInputBar>(find.byType(ChatInputBar)).enabled, isTrue);
+    expect(find.text('AI availability or pricing is unconfirmed.'), findsNothing);
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pumpAndSettle();
+    expect(repo.posts, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
