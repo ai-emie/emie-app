@@ -38,6 +38,7 @@ class _ChatViewState extends State<ChatScreen> {
   int _lastMessageCount = 0;
   String? _uiHint;
   bool _uiHintIsAvailability = false;
+  String? _pendingHintSession;
   bool _p3Ready = false;
   CapabilitySnapshot? _capabilities;
   bool _checkingCapabilities = false;
@@ -108,6 +109,7 @@ class _ChatViewState extends State<ChatScreen> {
 
     if (Env.publicRequested && !_canGenerate) {
       setState(() {
+        _pendingHintSession = null;
         _uiHint = _availabilityMessage(context);
         _uiHintIsAvailability = true;
       });
@@ -122,7 +124,7 @@ class _ChatViewState extends State<ChatScreen> {
     FocusScope.of(context).unfocus();
 
     setState(
-      () { _uiHint = null; _uiHintIsAvailability = false; },
+      () { _uiHint = null; _uiHintIsAvailability = false; _pendingHintSession = null; },
     );
 
     _textController.clear();
@@ -135,12 +137,27 @@ class _ChatViewState extends State<ChatScreen> {
 
     if (err != null && !chat.lastSendConfirmed && chat.hasPendingAction) {
       setState(
-        () { _uiHintIsAvailability = false; _uiHint = _t(
+        () { _pendingHintSession = chat.chatSessionId; _uiHintIsAvailability = false; _uiHint = _t(
           context,
           de: 'Ausgang nicht bestätigt. Bitte erst die Historie prüfen, bevor du erneut sendest.',
           en: 'Outcome unconfirmed. Check history before sending again.',
         ); },
       );
+    }
+  }
+
+  Future<void> _checkPendingAction() async {
+    final chat = context.read<ChatController>();
+    final session = chat.chatSessionId;
+    await chat.checkPendingAction();
+    if (!mounted) return;
+    if (_pendingHintSession != null && !_uiHintIsAvailability &&
+        _pendingHintSession == session && chat.chatSessionId == session &&
+        chat.lastSendConfirmed && !chat.hasPendingAction && chat.error == null) {
+      setState(() {
+        _uiHint = null;
+        _pendingHintSession = null;
+      });
     }
   }
 
@@ -155,7 +172,7 @@ class _ChatViewState extends State<ChatScreen> {
 
     if (chat.isSending) {
       setState(
-        () { _uiHintIsAvailability = false; _uiHint = _t(
+        () { _pendingHintSession = null; _uiHintIsAvailability = false; _uiHint = _t(
           context,
           de: 'Bitte kurz warten…',
           en: 'Please wait…',
@@ -191,7 +208,7 @@ class _ChatViewState extends State<ChatScreen> {
     if (!mounted) return;
 
     setState(
-      () { _uiHint = null; _uiHintIsAvailability = false; },
+      () { _uiHint = null; _uiHintIsAvailability = false; _pendingHintSession = null; },
     );
   }
 
@@ -401,7 +418,7 @@ class _ChatViewState extends State<ChatScreen> {
                     onPressed: chat.isSending ? null : () => _showPendingActions(context, chat),
                     child: Text(_t(context, de: 'Offene Anfragen', en: 'Pending requests'))),
                   if (chat.hasPendingAction) Wrap(alignment: WrapAlignment.center, children: [
-                    TextButton(onPressed: chat.isSending ? null : chat.checkPendingAction,
+                    TextButton(onPressed: chat.isSending ? null : _checkPendingAction,
                       child: Text(_t(context, de: 'Antwortstatus prüfen', en: 'Check response status'))),
                     TextButton(onPressed: chat.isSending ? null : () => _handleNewChat(context),
                       child: Text(_t(context, de: 'In neuem Chat weiterarbeiten', en: 'Continue in a new chat'))),

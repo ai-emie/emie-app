@@ -353,6 +353,86 @@ void main() {
     expect(chat.lastSendConfirmed, false);
   });
 
+  testWidgets('KERN-02 clears only the uncertainty hint after completed history recovery', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var sends = 0, checks = 0, historyReads = 0;
+    var state = 'uncertain';
+    var failHistory = false;
+    Map<String, dynamic>? sent;
+    _installAdapter((options) {
+      if (options.path == '/v1/chat/respond') {
+        sends++;
+        sent = Map<String, dynamic>.from(options.data as Map);
+        return _json({'code': 'AI_UNCERTAIN'}, status: 503);
+      }
+      if (options.path.startsWith('/v1/chat/actions/')) {
+        checks++;
+        expect(options.path, '/v1/chat/actions/${sent!['action_id']}');
+        return _json({'state': state, 'session_id': sent!['chat_session_id'], 'error_code': 'BUDGET'});
+      }
+      if (options.path == '/v1/chat/sessions/${sent?['chat_session_id']}') {
+        historyReads++;
+        if (failHistory) return _json({'error': 'synthetic'}, status: 503);
+        return _json({'messages': [
+          {'id': 'answer-1', 'role': 'assistant', 'content': 'Restored synthetic answer', 'created_at': '2026-12-06T00:00:00Z'},
+        ]});
+      }
+      if (options.path == '/v1/get-daily-welcome') return _json({'message': ''});
+      if (options.path == '/v1/home/summary') return _json({
+        'user_stats': {'total_memories': 0, 'memories_today': 0, 'total_projects': 0},
+        'recent_project': null, 'recent_memory': null, 'generated_at': '2026-11-06T00:00:00Z'});
+      if (['/v1/chat/sessions', '/v1/memory/list', '/v1/projects'].contains(options.path)) {
+        return _json({'items': [], 'total_items': 0, 'offset': 0, 'limit': 20});
+      }
+      throw StateError('Unexpected synthetic request: ${options.path}');
+    });
+    await tester.pumpWidget(const EmieApp());
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.pumpAndSettle();
+    _login(_userA);
+    _session.setLanguage('de');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.chat_bubble_outline_rounded));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Synthetic uncertain request');
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pumpAndSettle();
+    const hint = 'Ausgang nicht bestätigt. Bitte erst die Historie prüfen, bevor du erneut sendest.';
+    expect(find.text(hint), findsOneWidget);
+    await tester.tap(find.text('Antwortstatus prüfen'));
+    await tester.pumpAndSettle();
+    expect(find.text(hint), findsOneWidget);
+    state = 'completed';
+    failHistory = true;
+    await tester.tap(find.text('Antwortstatus prüfen'));
+    await tester.pumpAndSettle();
+    expect(find.text(hint), findsOneWidget);
+    expect(find.text('Antwortstatus prüfen'), findsOneWidget);
+    failHistory = false;
+    await tester.tap(find.text('Antwortstatus prüfen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Restored synthetic answer'), findsOneWidget);
+    expect(find.text('Antwortstatus prüfen'), findsNothing);
+    expect(find.text(hint), findsNothing);
+    expect(sends, 1);
+    expect(checks, 3);
+    expect(historyReads, 2);
+    // A confirmed error remains visible; it is not a successful answer recovery.
+    state = 'failed';
+    await tester.enterText(find.byType(TextField).last, 'Synthetic failed request');
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Antwortstatus prüfen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Das KI-Kostenlimit ist erreicht oder nicht freigegeben.'), findsOneWidget);
+    expect(find.text(hint), findsOneWidget);
+    expect(sends, 2);
+    expect(checks, 4);
+  });
+
   for (final lang in ['de', 'en']) {
     testWidgets('KERN-02 explicit new chat dialog $lang never sends', (tester) async {
       tester.view.physicalSize = const Size(1200, 1000);
