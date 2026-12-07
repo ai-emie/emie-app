@@ -365,6 +365,109 @@ void main() {
     expect(posts, 4);
   });
 
+  testWidgets('pilot: edit rejected message, rebuild, explicitly resend, and isolate draft on account switch', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final posted = <Map<String, dynamic>>[];
+    var reject = true;
+    var completed = false;
+    _installAdapter((options) {
+      if (options.path == '/v1/chat/respond') {
+        final body = options.data is String ? jsonDecode(options.data as String) : options.data;
+        posted.add(Map<String, dynamic>.from(body as Map));
+        if (reject) {
+          return _json({'detail': {'code': 'AI_BUDGET', 'message': 'Das KI-Kostenlimit ist erreicht oder nicht freigegeben.'}}, status: 503);
+        }
+        completed = true;
+        return _json({'user_id': 'synthetic-A', 'reply': 'Synthetic answer for edited message'});
+      }
+      if (options.path == '/v1/chat/sessions' && options.headers['Authorization'] == 'Bearer access-B') {
+        return _json({'items': []});
+      }
+      if (completed && options.path == '/v1/chat/sessions') {
+        return _json({'items': [{'id': posted[1]['chat_session_id'], 'title': 'Synthetic pilot history'}]});
+      }
+      if (completed && options.path == '/v1/chat/sessions/${posted[1]['chat_session_id']}/actions') {
+        return _json({'items': []});
+      }
+      if (completed && options.path == '/v1/chat/sessions/${posted[1]['chat_session_id']}') {
+        return _json({'messages': [
+          {'id': 'first', 'role': 'user', 'content': posted[0]['message']},
+          {'id': 'edited', 'role': 'user', 'content': posted[1]['message']},
+          {'id': 'answer', 'role': 'assistant', 'content': 'Synthetic answer for edited message'},
+        ]});
+      }
+      if (options.path == '/v1/get-daily-welcome') return _json({'message': ''});
+      if (options.path == '/v1/home/summary') return _json({
+        'user_stats': {'total_memories': 0, 'memories_today': 0, 'total_projects': 0},
+        'recent_project': null, 'recent_memory': null, 'generated_at': '2026-12-07T00:00:00Z'});
+      if (['/v1/chat/sessions', '/v1/memory/list', '/v1/projects'].contains(options.path)) {
+        return _json({'items': [], 'total_items': 0, 'offset': 0, 'limit': 20});
+      }
+      throw StateError('Unexpected test request: ${options.path}');
+    });
+    await tester.pumpWidget(const EmieApp());
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.pumpAndSettle();
+    _login(_userA);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.chat_bubble_outline_rounded));
+    await tester.pumpAndSettle();
+    const first = 'Synthetic collection point River';
+    const edited = 'Synthetic collection point Orchard';
+    await tester.enterText(find.byType(TextField).last, first);
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pumpAndSettle();
+    expect(posted.map((p) => p['message']).toList(), [first]);
+    expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, first);
+    await tester.enterText(find.byType(TextField).last, edited);
+    await tester.pumpWidget(const EmieApp());
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, edited);
+    expect(posted.map((p) => p['message']).toList(), [first]);
+    reject = false;
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pumpAndSettle();
+    expect(posted.map((p) => p['message']).toList(), [first, edited]);
+    expect(posted[0]['action_id'], isNot(posted[1]['action_id']));
+    expect(find.text('Synthetic answer for edited message'), findsOneWidget);
+    expect(find.text(first), findsOneWidget);
+    expect(find.text(edited), findsOneWidget);
+    final controller = tester.element(find.byType(ChatScreen)).read<ChatController>();
+    expect(controller.messages.where((m) => m.role == 'assistant' && m.text == 'Synthetic answer for edited message'), hasLength(1));
+    expect(find.textContaining('Ausgang nicht bestätigt'), findsNothing);
+    expect(find.text('Antwortstatus prüfen'), findsNothing);
+    expect(controller.hasPendingAction, isFalse);
+    await tester.pump(const Duration(seconds: 1));
+    expect(posted, hasLength(2));
+    await tester.tap(find.byIcon(Icons.history_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Synthetic pilot history'));
+    await tester.pumpAndSettle();
+    expect(find.text('Synthetic answer for edited message'), findsOneWidget);
+    expect(controller.messages.where((m) => m.role == 'assistant' && m.text == 'Synthetic answer for edited message'), hasLength(1));
+    expect(posted, hasLength(2));
+    expect(find.textContaining('Ausgang nicht bestätigt'), findsNothing);
+
+    reject = true;
+    const privateDraft = 'Account A private rejected draft';
+    await tester.enterText(find.byType(TextField).last, privateDraft);
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, privateDraft);
+    expect(posted, hasLength(3));
+    _login(_userB);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.chat_bubble_outline_rounded));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, isNot(privateDraft));
+    expect(find.text(privateDraft), findsNothing);
+    expect(find.text('Synthetic answer for edited message'), findsNothing);
+    expect(posted, hasLength(3));
+  });
+
   testWidgets('real chat shows budget and uncertain states without a false assistant reply', (tester) async {
     tester.view.physicalSize = const Size(1200, 1000);
     tester.view.devicePixelRatio = 1;
