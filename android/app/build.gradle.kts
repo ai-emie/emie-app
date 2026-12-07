@@ -145,13 +145,16 @@ abstract class EmieManifestTask : DefaultTask() {
                 val child = document.createElement(tag)
                 child.setAttributeNS(ns, "android:name", name); filter.appendChild(child)
             }
-            val data = document.createElement("data")
-            for ((key, value) in mapOf("scheme" to "https", "host" to uri.host, "path" to "/reset-password")) {
-                data.setAttributeNS(ns, "android:$key", value)
+            for (path in listOf("/reset-password", "/v1/auth/verify")) {
+                val data = document.createElement("data")
+                for ((key, value) in mapOf("scheme" to "https", "host" to uri.host, "path" to path)) {
+                    data.setAttributeNS(ns, "android:$key", value)
+                }
+                if (uri.port != -1 && uri.port != 443) data.setAttributeNS(ns, "android:port", uri.port.toString())
+                filter.appendChild(data)
             }
-            if (uri.port != -1 && uri.port != 443) data.setAttributeNS(ns, "android:port", uri.port.toString())
             // Dart also enforces the exact effective port for default HTTPS.
-            filter.appendChild(data); activity.appendChild(filter)
+            activity.appendChild(filter)
         }
         outputManifest.get().asFile.parentFile.mkdirs()
         TransformerFactory.newInstance().newTransformer().transform(DOMSource(document), StreamResult(outputManifest.get().asFile))
