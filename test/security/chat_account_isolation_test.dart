@@ -299,6 +299,72 @@ void main() {
     _expectFresh(factory.current, 'A-session');
   });
 
+  testWidgets('real FastAPI budget and pricing errors retain an editable draft without replay', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var code = 'AI_PRICING';
+    var posts = 0;
+    Completer<ResponseBody>? delayed;
+    _installAdapter((options) {
+      if (options.path == '/v1/chat/respond') {
+        posts++;
+        if (delayed != null) return delayed!.future;
+        return _json({'detail': {'code': code, 'message': 'untrusted-backend-message'}}, status: 503);
+      }
+      if (options.path == '/v1/get-daily-welcome') return _json({'message': ''});
+      if (options.path == '/v1/home/summary') return _json({
+        'user_stats': {'total_memories': 0, 'memories_today': 0, 'total_projects': 0},
+        'recent_project': null, 'recent_memory': null, 'generated_at': '2026-11-06T00:00:00Z'});
+      if (['/v1/chat/sessions', '/v1/memory/list', '/v1/projects'].contains(options.path)) {
+        return _json({'items': [], 'total_items': 0, 'offset': 0, 'limit': 20});
+      }
+      throw StateError('Unexpected test request');
+    });
+    await tester.pumpWidget(const EmieApp());
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.pumpAndSettle();
+    _login(_userA);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.chat_bubble_outline_rounded));
+    await tester.pumpAndSettle();
+    for (final nextCode in ['AI_PRICING', 'AI_BUDGET']) {
+      code = nextCode;
+      final message = 'Editable synthetic $nextCode';
+      await tester.enterText(find.byType(TextField).last, message);
+      await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, message);
+      expect(find.textContaining('Bitte versuche es später erneut.'), findsOneWidget);
+      expect(find.text('untrusted-backend-message'), findsNothing);
+      expect(find.text('Antwortstatus prüfen'), findsNothing);
+      expect(posts, nextCode == 'AI_PRICING' ? 1 : 2);
+    }
+    await tester.pump(const Duration(seconds: 1));
+    expect(posts, 2);
+    delayed = Completer<ResponseBody>();
+    await tester.enterText(find.byType(TextField).last, 'Original delayed message');
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pump();
+    final input = tester.widget<TextField>(find.byType(TextField).last);
+    expect(input.enabled, isFalse);
+    input.controller!.text = 'Newer draft';
+    delayed!.complete(_json({'detail': {'code': 'AI_PRICING', 'message': 'untrusted-backend-message'}}, status: 503));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, 'Newer draft');
+    expect(posts, 3);
+    delayed = null;
+    code = 'AI_UNCERTAIN';
+    await tester.enterText(find.byType(TextField).last, 'Synthetic uncertain message');
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, isEmpty);
+    expect(find.text('Antwortstatus prüfen'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(posts, 4);
+  });
+
   testWidgets('real chat shows budget and uncertain states without a false assistant reply', (tester) async {
     tester.view.physicalSize = const Size(1200, 1000);
     tester.view.devicePixelRatio = 1;
@@ -337,7 +403,7 @@ void main() {
     final chat = tester.element(find.byType(ChatScreen)).read<ChatController>();
     await tester.runAsync(() => chat.send('Synthetic budget request'));
     await tester.pumpAndSettle();
-    expect(find.text('Das KI-Kostenlimit ist erreicht oder nicht freigegeben.'), findsOneWidget);
+    expect(find.text('Deine Nachricht konnte nicht beantwortet werden. Bitte versuche es später erneut.'), findsOneWidget);
     expect(chat.hasPendingAction, false);
     expect(chat.messages.where((m) => m.role == 'assistant'), isEmpty);
     code = 'AI_UNCERTAIN';
@@ -843,7 +909,7 @@ class _FakeChatRepository implements ChatRepository {
   }
 }
 
-void _installAdapter(ResponseBody Function(RequestOptions) respond) {
+void _installAdapter(FutureOr<ResponseBody> Function(RequestOptions) respond) {
   final dio = ApiClient().dio;
   final previous = dio.httpClientAdapter;
   dio.httpClientAdapter = _LocalAdapter(respond);
@@ -860,7 +926,7 @@ ResponseBody _json(Object body, {int status = 200}) => ResponseBody.fromString(
 
 class _LocalAdapter implements HttpClientAdapter {
   _LocalAdapter(this.respond);
-  final ResponseBody Function(RequestOptions) respond;
+  final FutureOr<ResponseBody> Function(RequestOptions) respond;
 
   @override
   Future<ResponseBody> fetch(RequestOptions options,

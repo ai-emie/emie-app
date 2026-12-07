@@ -158,7 +158,7 @@ void main() {
     expect(repo.posts, 1);
     expect(chat.lastSendConfirmed, isFalse);
     expect(chat.messages.where((m) => m.role == 'assistant'), isEmpty);
-    expect(chat.error, contains('Pricing'));
+    expect(chat.error, contains('Please try again later'));
     expect(adapter.requests.every((r) => r.method == 'GET'), isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
   });

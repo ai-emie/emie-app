@@ -127,6 +127,7 @@ class _ChatViewState extends State<ChatScreen> {
       () { _uiHint = null; _uiHintIsAvailability = false; _pendingHintSession = null; },
     );
 
+    final sendSession = chat.chatSessionId;
     _textController.clear();
 
     await chat.send(text);
@@ -134,6 +135,10 @@ class _ChatViewState extends State<ChatScreen> {
     if (!mounted) return;
 
     final err = chat.error;
+    if (chat.lastSendRejected && !chat.hasPendingAction &&
+        chat.chatSessionId == sendSession && _textController.text.isEmpty) {
+      _textController.text = text;
+    }
 
     if (err != null && !chat.lastSendConfirmed && chat.hasPendingAction) {
       setState(

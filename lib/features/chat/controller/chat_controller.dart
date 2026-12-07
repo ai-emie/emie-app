@@ -240,6 +240,8 @@ class ChatController extends ChangeNotifier {
   bool _isOpeningChat = false;
   bool _lastSendConfirmed = false;
   bool get lastSendConfirmed => _lastSendConfirmed;
+  bool _lastSendRejected = false;
+  bool get lastSendRejected => _lastSendRejected;
   bool get isDeleting => _isDeleting;
   int _historyRequest = 0;
   int _openRequest = 0;
@@ -558,6 +560,7 @@ class ChatController extends ChangeNotifier {
       return;
     }
 
+    _lastSendRejected = false;
     _isSending = true;
     try {
       if (!Env.localAi) await _restorePending();
@@ -689,8 +692,13 @@ class ChatController extends ChangeNotifier {
           _pendingActions.removeWhere((e) => e['action'] == action && e['session'] == sendSession);
         } catch (_) { /* Keep the pending ID if durable local cleanup fails. */ }
       }
-      _error = code is String && code.startsWith('AI_')
-          ? _actionError(code) : apiError.message;
+      _lastSendRejected = (code == 'AI_PRICING' || code == 'AI_BUDGET') &&
+          !hasPendingAction;
+      _error = _lastSendRejected
+          ? (SessionStore.instance.language == 'de'
+              ? 'Deine Nachricht konnte nicht beantwortet werden. Bitte versuche es später erneut.'
+              : 'Your message could not be answered. Please try again later.')
+          : code is String && code.startsWith('AI_') ? _actionError(code) : apiError.message;
       if ((apiError.type == ApiErrorType.network || apiError.type == ApiErrorType.timeout)) {
         _error = SessionStore.instance.language == 'de'
             ? 'Verbindung unterbrochen oder Zeitüberschreitung. Ausgang unklar; nicht erneut senden. Historie und lokalen Status prüfen.'
